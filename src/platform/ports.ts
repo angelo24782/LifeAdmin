@@ -25,6 +25,19 @@ export interface SecureStorage {
   removeItem(key: string): Promise<void>
 }
 
+/** Esito della lettura diagnostica di una chiave. Non contiene mai il valore. */
+export type StorageKeyDiagnosis = 'present' | 'absent' | 'unreadable'
+
+/**
+ * Porta diagnostica dello storage (N1a, SPECIFICA §23.12 G.14). La diagnosi legge soltanto: non
+ * modifica lo storage, non espone il valore memorizzato né dettagli di errore e si risolve sempre
+ * con un esito (non rifiuta mai). Descrive solo l'esistenza della chiave nell'istante della
+ * lettura: non verifica identità, validità, scadenza o revoca della sessione.
+ */
+export interface StorageDiagnosticsPort {
+  diagnose(key: string): Promise<StorageKeyDiagnosis>
+}
+
 export type PushPermission = 'granted' | 'denied' | 'prompt' | 'unsupported'
 
 export interface PushTap {
