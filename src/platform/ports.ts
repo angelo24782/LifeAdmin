@@ -119,6 +119,7 @@ export interface NetworkPort {
 export interface Platform {
   readonly info: PlatformInfo
   readonly secureStorage: SecureStorage
+  readonly storageDiagnostics: StorageDiagnosticsPort
   readonly push: PushPort
   readonly filePicker: FilePickerPort
   readonly camera: CameraPort

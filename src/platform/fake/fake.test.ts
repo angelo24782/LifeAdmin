@@ -52,4 +52,43 @@ describe('fake platform', () => {
     expect(platform.storageContents.get('k')).toBe('v')
     expect(platform.openedDocuments).toEqual(['https://signed.example/doc'])
   })
+
+  // Porta diagnostica dello storage (N1a, SPECIFICA §23.12 G.14): stessa Map di secureStorage.
+  it('C1: diagnoses a key written through secure storage as present', async () => {
+    const platform = createFakePlatform()
+
+    await platform.secureStorage.setItem('k', 'v')
+
+    await expect(platform.storageDiagnostics.diagnose('k')).resolves.toBe('present')
+  })
+
+  it('C2: diagnoses a never written key and a removed key as absent', async () => {
+    const platform = createFakePlatform()
+
+    await expect(platform.storageDiagnostics.diagnose('k')).resolves.toBe('absent')
+
+    await platform.secureStorage.setItem('k', 'v')
+    await platform.secureStorage.removeItem('k')
+
+    await expect(platform.storageDiagnostics.diagnose('k')).resolves.toBe('absent')
+    expect(platform.storageContents.has('k')).toBe(false)
+  })
+
+  it('C3: setStorageUnreadable forces unreadable without touching the storage', async () => {
+    const platform = createFakePlatform()
+    await platform.secureStorage.setItem('k', 'v')
+
+    platform.setStorageUnreadable(true)
+
+    await expect(platform.storageDiagnostics.diagnose('k')).resolves.toBe('unreadable')
+    await expect(platform.storageDiagnostics.diagnose('altra')).resolves.toBe('unreadable')
+    expect([...platform.storageContents]).toEqual([['k', 'v']])
+    await expect(platform.secureStorage.getItem('k')).resolves.toBe('v')
+
+    platform.setStorageUnreadable(false)
+
+    await expect(platform.storageDiagnostics.diagnose('k')).resolves.toBe('present')
+    await expect(platform.storageDiagnostics.diagnose('altra')).resolves.toBe('absent')
+    expect([...platform.storageContents]).toEqual([['k', 'v']])
+  })
 })

@@ -10,12 +10,15 @@ import {
   webPush,
 } from './browserPorts'
 import { createWebFilePicker, webCamera } from './filePicker'
-import { createWebSecureStorage } from './secureStorage'
+import { createWebStorageAdapters } from './secureStorage'
 
 export function createWebPlatform(): Platform {
+  // Storage della sessione e porta diagnostica condividono la stessa memoria di ripiego (G.14).
+  const { secureStorage, storageDiagnostics } = createWebStorageAdapters()
   return {
     info: { name: 'web', isNative: false },
-    secureStorage: createWebSecureStorage(),
+    secureStorage,
+    storageDiagnostics,
     push: webPush,
     filePicker: createWebFilePicker(),
     camera: webCamera,
