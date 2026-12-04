@@ -687,7 +687,7 @@ lifeadmin/
 │  ├─ layouts/                # DesktopShell, MobileShell (+ useShell), AuthLayout, PublicLayout
 │  ├─ platform/               # UNICO punto di contatto con web/native (porte + adapter)
 │  │  ├─ index.ts             # sceglie web|native a runtime (Capacitor.isNativePlatform)
-│  │  ├─ ports.ts             # interfacce: SecureStorage, Push, Camera/FilePicker, DocumentViewer, DeepLinks, Haptics, AppLifecycle, Share, Network
+│  │  ├─ ports.ts             # interfacce: SecureStorage, StorageDiagnosticsPort, Push, Camera/FilePicker, DocumentViewer, DeepLinks, Haptics, AppLifecycle, Share, Network
 │  │  ├─ web/                 # implementazioni browser (localStorage, <input type=file>, window.open, no-op)
 │  │  ├─ native/              # implementazioni Capacitor, importate in modo dinamico
 │  │  └─ fake/                # implementazioni per i test
@@ -1257,6 +1257,7 @@ pg_cron ─► Edge Function send-notifications
 |---|---|---|---|
 | `PlatformInfo` | `isNative=false` | `isNative=true`, piattaforma, safe area | shell, feature |
 | `SecureStorage` | `localStorage` | Keychain / Keystore | client Supabase |
+| `StorageDiagnosticsPort` | sola lettura della memoria interna e di `localStorage` dell'adapter `SecureStorage` (§23.12 G.14); implementata (P-5, P-6) | da definire in M14 | nessuno oggi; uso previsto da auth (G.7) quando A5 sarà autorizzato |
 | `Push` | no-op (P1: web push) | registrazione, permesso, evento tap | reminders, settings |
 | `Camera` / `FilePicker` | `<input type=file>` | scatto + selettore di sistema | documenti |
 | `DocumentViewer` | `window.open(signedUrl)` | Browser in-app / foglio di condivisione | documenti |
@@ -2076,7 +2077,88 @@ Errori di `updateUser` seguono §23.12 A e sono restituiti con due esiti distint
 
 **Decisioni ancora aperte (nessuna presa).**
 - **(a)** sottoscrivere dopo `initialize()`, cambiando l'ordine dei punti 3 e 4 di §23.12 C e leggendo lo storage tramite la porta diagnostica quando offline; **(b)** rinunciare all'avvio differito e usare l'avvio automatico di default; **(c)** posticipare la sottoscrizione finché la rete non è disponibile. Dopo E2 è emersa un'ulteriore **ipotesi, non valutata e non proposta**: **(d)** posticipare la **creazione del client** finché la rete non è disponibile quando esiste una sessione salvata scaduta, perché in (a), (b) e (c) il tentativo di refresh parte alla creazione del client.
-- **N1a** (porta `StorageDiagnosticsPort` separata, `SecureStorage` invariata) è approvata come **direzione architetturale**, senza modifiche al codice. **N1b** (storage solo volatile), **N1c** (correzione di `getItem` e `removeItem` dell'adapter Web), **N1d** (dimensione del valore di prova) e **N1e** (campo pubblico `storageMode`) **non sono approvate**.
+- **N1a** (porta `StorageDiagnosticsPort` separata, `SecureStorage` invariata) è approvata come **direzione architetturale**. Il **contratto** della porta è **approvato** il 2026-11-28 ed è descritto in G.14. La sua **implementazione** è stata autorizzata separatamente e realizzata: P-5 (adapter Web, commit `58fad7a`) e P-6 (voce in `Platform` e fake, commit `da730cf`), verificate in locale; la porta non è ancora usata dall'app (A5 non autorizzato). **N1b** (storage solo volatile), **N1c** (correzione di `getItem` e `removeItem` dell'adapter Web), **N1d** (dimensione del valore di prova) e **N1e** (campo pubblico `storageMode`) **non sono approvate**.
 - Dopo la scelta tra (a), (b) e (c): aggiornare la sequenza di §23.12 C; valutare se misurare `T_stall` in tempo reale (G.9).
 
 **Riesecuzione.** `pnpm test:unit` (D1–D8, E1–E7 e le prove di `temporary-users`) e `pnpm test:integration tests/integration/auth-defer-init.characterization.int.test.ts` (R1–R4, richiede Supabase locale acceso). La tabella E **non cambia**: nessun punto [S] è verificato da queste prove.
+
+##### G.14 Porta diagnostica dello storage (N1a) **[AD]** (contratto approvato il 2026-11-28)
+
+**Stato.** Approvato il **contratto** (questa sezione, parte «Contratto approvato»). **Implementati e verificati in locale** (test unitari in Vitest/jsdom):
+
+- **P-5** (commit `58fad7a`): implementazione Web della porta e osservatore interno facoltativo.
+- **P-6** (commit `da730cf`): proprietà `storageDiagnostics` in `Platform`, collegamento nella piattaforma Web e implementazione fake.
+
+Nella costruzione attuale della piattaforma Web (`createWebPlatform`) l'osservatore **non è collegato**: gli adapter sono creati senza osservatore. Le parti su implementazione Web, osservatore e fake descrivono il codice esistente. **La porta non è ancora usata dall'app.** **Non** autorizzati: qualunque uso in A5, N1c, l'implementazione nativa (M14).
+
+**Scopo.** Permettere di verificare se la chiave principale di sessione esiste nello storage dell'adapter, distinguendo l'assenza dall'impossibilità di leggerla, che `SecureStorage` non distingue (Decisione 4, «Limite e alternativa storage»). La porta è separata da `SecureStorage`, che resta invariata (N1a).
+
+**Contratto approvato** (vale per ogni implementazione: Web, fake e, da M14, nativa).
+
+```ts
+/** Esito della lettura diagnostica di una chiave. Non contiene mai il valore. */
+export type StorageKeyDiagnosis = 'present' | 'absent' | 'unreadable'
+
+/**
+ * Porta diagnostica dello storage. La diagnosi legge soltanto: non modifica lo storage,
+ * non espone il valore memorizzato né dettagli di errore e si risolve sempre con un esito
+ * (non rifiuta mai).
+ */
+export interface StorageDiagnosticsPort {
+  diagnose(key: string): Promise<StorageKeyDiagnosis>
+}
+```
+
+- **Proprietà di `Platform`.** `Platform` contiene la proprietà `storageDiagnostics: StorageDiagnosticsPort`, accanto a `secureStorage` (aggiunta con P-6). La piattaforma Web la crea insieme a `secureStorage`, con la stessa memoria interna di ripiego; il fake la collega alla propria mappa; l'implementazione nativa è rinviata a M14.
+- `diagnose` è generica: la chiave è passata da chi chiama. L'uso previsto è la sola chiave principale di sessione (`AUTH_STORAGE_KEY`); le chiavi PKCE (`-code-verifier` e slot) e `-user` non vanno diagnosticate, perché non indicano una sessione attiva.
+- La diagnosi **non modifica lo storage**, **non restituisce** il valore della chiave, messaggi di errore, oggetti errore o altri dati, e si risolve sempre con un esito (la promessa non viene mai rifiutata). Un'eventuale notifica interna prevista da un'implementazione (l'osservatore Web descritto sotto) è una notifica verso l'esterno, ma **non può alterare l'esito né lo stato dello storage**.
+- La diagnosi è un'**istantanea** del momento della lettura:
+  - `present`: la chiave è stata rilevata in almeno uno dei luoghi in cui l'implementazione può conservarla, qualunque sia il contenuto (anche vuoto o non JSON). **Non** significa che sia la sessione corrente, che appartenga all'utente autenticato, che sia valida o non scaduta, né che sia o non sia revocata sul server;
+  - `absent`: **soltanto** quando **tutti** i luoghi in cui la chiave può trovarsi sono stati letti con successo e la chiave non è presente in nessuno. **Non** prova la revoca sul server e non impedisce una riscrittura successiva;
+  - `unreadable`: non si può stabilire se la chiave esista. Ogni impossibilità di leggere un luogo in cui la chiave può trovarsi, e ogni errore o anomalia, porta a `unreadable` e **mai** ad `absent`.
+- **Non garantito:** stato della chiave dopo la lettura (modifiche concorrenti, altre schede, rinnovi di auth-js); revoca sul server; durata dello storage; identità, validità e scadenza della sessione.
+
+**Implementazione Web (P-5, implementata in `createWebStorageAdapters`, `src/platform/web/secureStorage.ts`).** La porta è costruita insieme all'adapter `SecureStorage` Web e ne condivide la memoria interna di ripiego, senza cambiare il comportamento di `SecureStorage`: le divergenze attuali tra memoria interna e `localStorage` (scrittura fallita finita in memoria, lettura che preferisce `localStorage`, rimozione fallita in silenzio) restano; la loro correzione è N1c, non approvata. I luoghi in cui la chiave può trovarsi sono la memoria interna e `localStorage`. `localStorage` è **accessibile** se è ottenuto senza errori e la sua lettura non lancia. Regole, valutate in quest'ordine:
+
+| # | Situazione al momento della lettura | Esito |
+|---|---|---|
+| 1 | Chiave nella memoria interna (qualunque contenuto) | `present` |
+| 2 | `localStorage` accessibile, lettura riuscita con un testo (anche vuoto o non JSON) | `present` |
+| 3 | Memoria interna senza la chiave, `localStorage` accessibile, lettura `null` | `absent` |
+| 4 | Memoria interna senza la chiave, `localStorage` non disponibile o bloccato | `unreadable` |
+| 5 | Memoria interna senza la chiave, la lettura di `localStorage` lancia | `unreadable` |
+| 6 | Errore o anomalia inattesi durante la diagnosi, compreso un valore letto che non è né testo né `null` | `unreadable` |
+
+**Sessione solo in memoria** (`localStorage` non accessibile), conseguenza accettata:
+- chiave presente nella memoria interna → `present` (regola 1);
+- chiave rimossa dalla memoria interna e `localStorage` non accessibile → `unreadable` (regola 4), perché `localStorage` non è stato letto con successo e non si può escludere che vi resti una chiave;
+- `absent` non è quindi mai possibile in questa situazione: richiede che tutti i luoghi, `localStorage` compreso, siano stati letti con successo senza trovare la chiave (regola 3).
+
+**Osservatore interno (solo implementazione Web, implementato con P-5).** Facoltativo, passato alla costruzione dell'adapter Web (`createWebStorageAdapters`, opzione `observer`); non fa parte della porta e non cambia `Platform`. Produce una notifica verso l'esterno, che non può alterare l'esito né lo stato dello storage.
+- È notificato solo quando l'esito è `unreadable`, **dopo** che l'esito è stato fissato, con un oggetto nuovo e congelato che contiene **solo**: `operation` (`'diagnose'`), `category` (`'storage_unavailable'` per la regola 4, `'storage_read_failed'` per la regola 5, `'unexpected'` per la regola 6) ed `errorName`, solo per `'unexpected'`.
+- `errorName`: per un valore anomalo, il solo risultato di `typeof` (per esempio `'number'`); per un'eccezione inattesa, sempre `'unknown'`. Nessuna proprietà dell'oggetto errore viene letta (né `name`, né messaggio, né stack).
+- L'evento non contiene mai il valore della chiave, messaggi o stack, oggetti errore, token o dati personali.
+- Costruzione dell'evento, scelta di `category` ed `errorName`, chiamata all'osservatore e suoi errori (immediati o promesse rifiutate) sono interamente protetti: non cambiano l'esito né lo stato dello storage e non rifiutano la promessa di `diagnose`; un fallimento della notifica non viene segnalato di nuovo.
+- Non è collegato in produzione, né alla console in sviluppo: `createWebPlatform` crea gli adapter senza osservatore.
+
+**Fake (P-6, implementato in `src/platform/fake/index.ts`).** Usa la stessa mappa dello storage fake: chiave presente → `present`, assente → `absent`. Il comando dei test `setStorageUnreadable(unreadable: boolean)` forza `unreadable` per ogni chiave senza modificare lo storage; con `false` si torna alla lettura normale. Nessun osservatore.
+
+**`createWebSecureStorage`.** Resta esportata, con firma e comportamento invariati, **per compatibilità e per i test di caratterizzazione** di `SecureStorage` Web (A1 e A9a in `web.test.ts`, A2–A8 in `secureStorage.test.ts`), che fissano il comportamento di `SecureStorage` prima e dopo il riordino di P-5. **Non è il metodo usato dalla piattaforma Web**: `createWebPlatform` usa `createWebStorageAdapters()`, che crea `secureStorage` e `storageDiagnostics` con la stessa memoria interna di ripiego. `createWebSecureStorage` invoca internamente `createWebStorageAdapters` e ne restituisce soltanto `secureStorage`; la memoria creata in quella chiamata è propria e non condivisa con alcuna porta diagnostica. È mantenuta per scelta (decisione D-1 di P-6): rimuoverla richiederebbe di cambiare quei test, e non fa parte di N1a.
+
+**Nativo.** Implementazione e regole per Keychain/Keystore rinviate a M14, nel rispetto del contratto approvato.
+
+**Indicazioni per il futuro intervento A5 (G.7).** Questa sezione **non modifica G.7**, ne lascia invariato il testo e non autorizza A5. Quando A5 sarà autorizzato e userà la porta per la verifica richiesta da G.7 («chiave locale assente»), il contratto implica che: solo `absent` può valere come chiave assente; `present` e `unreadable` non possono valere come assenza; `present` non è una verifica dell'identità o della validità della sessione e non può concedere o ripristinare un accesso (l'ammissione resta regolata da G.6); la diagnosi non sostituisce la quiescenza delle operazioni Auth.
+
+**Decisioni approvate il 2026-11-28** (sul contratto e sulla forma dell'implementazione, poi realizzata con P-5 e P-6). (1) P-5: riordino interno dell'adapter Web per condividere la memoria con la porta, con comportamento di `SecureStorage` invariato; (2) P-6: proprietà `storageDiagnostics: StorageDiagnosticsPort` in `Platform`, fake comandabile, nativo in M14; (3) nome e firma `StorageDiagnosticsPort.diagnose(key)`, generica; (4) memoria interna senza la chiave e `localStorage` non accessibile → `unreadable`, mai `absent`; (5) osservatore interno facoltativo, interamente protetto, senza dati sensibili, con `errorName` solo da `typeof` o `'unknown'`; (6) nessun osservatore collegato alla console.
+
+**Decisioni di P-6 approvate il 2026-12-04.** (D-1) `createWebSecureStorage` resta esportata (vedi sopra); (D-2) comando del fake `setStorageUnreadable(unreadable: boolean)`; (D-3) prova della memoria condivisa sulla piattaforma Web in `src/platform/index.test.ts` (C4), con `localStorage` ripulito e getter ripristinato in `finally`; (D-4) allineamento di questa specifica dopo P-6 e prima della PR.
+
+**Fuori perimetro.** Uso della porta in G.7 e in A5; N1c; marcatore delle uscite e decisione sul logout in M3; identificativo della sessione (`session_id`); informazione sulla persistenza (P-4, rinviata); implementazione nativa (M14).
+
+**Test (scritti ed eseguiti in locale con Vitest in ambiente jsdom).**
+
+- Comportamento attuale di `SecureStorage` Web, divergenze comprese, fissato prima del riordino: A1 e A9a (`web.test.ts`), A2–A8 (`secureStorage.test.ts`, commit `a35e44e`).
+- Porta Web e osservatore (`secureStorage.diagnostics.test.ts`, commit `58fad7a`): esiti per ogni regola della tabella, compresi i tre casi della sessione solo in memoria; sola lettura; assenza di dati sensibili negli eventi; protezione completa dell'osservatore, comprese le promesse rifiutate, gli oggetti «thenable» anomali e un richiamo singolo di `diagnose` dall'osservatore.
+- Fake comandabile, C1–C3 (`fake.test.ts`), e piattaforma Web con memoria condivisa, C4-a e C4-b (`src/platform/index.test.ts`), commit `da730cf`.
+- **Esito:** la suite `pnpm test:unit`, eseguita il 2026-12-04 con Vitest in jsdom, ha dato **444 test superati su 444**. Il risultato vale solo per quell'esecuzione e quell'ambiente.
+- **Non verificato:** browser reali, implementazione nativa (M14), uso della porta in A5.

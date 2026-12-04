@@ -7,6 +7,7 @@ import type {
   PushPort,
   PushTap,
   SecureStorage,
+  StorageDiagnosticsPort,
   Unsubscribe,
 } from '../ports'
 
@@ -27,6 +28,11 @@ class Emitter<T> {
 export interface FakePlatform extends Platform {
   /** Contenuto corrente dello storage sicuro (ispezionabile dai test). */
   readonly storageContents: ReadonlyMap<string, string>
+  /**
+   * Con `true` la diagnosi dello storage risponde `unreadable` per ogni chiave, senza modificare
+   * lo storage (SPECIFICA §23.12 G.14); con `false` torna a leggere lo storage in memoria.
+   */
+  setStorageUnreadable(unreadable: boolean): void
   setOnline(online: boolean): void
   emitResume(): void
   emitPause(): void
@@ -64,6 +70,12 @@ export function createFakePlatform(options: FakePlatformOptions = {}): FakePlatf
     },
   }
 
+  let storageUnreadable = false
+  const storageDiagnostics: StorageDiagnosticsPort = {
+    diagnose: (key) =>
+      Promise.resolve(storageUnreadable ? 'unreadable' : storage.has(key) ? 'present' : 'absent'),
+  }
+
   let online = options.online ?? true
   let pushPermission: PushPermission =
     options.pushPermission ?? (isNative ? 'prompt' : 'unsupported')
@@ -97,6 +109,7 @@ export function createFakePlatform(options: FakePlatformOptions = {}): FakePlatf
   return {
     info: { name, isNative },
     secureStorage,
+    storageDiagnostics,
     push,
     filePicker,
     camera,
@@ -124,6 +137,9 @@ export function createFakePlatform(options: FakePlatformOptions = {}): FakePlatf
 
     storageContents: storage,
     openedDocuments,
+    setStorageUnreadable(value) {
+      storageUnreadable = value
+    },
     setOnline(value) {
       online = value
       network.emit(value)
