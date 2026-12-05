@@ -1895,7 +1895,7 @@ Approvazione come **base documentale** (2026-10-15); i nomi dei campi e dei moti
 
 | Stato pubblico | Definizione |
 |---|---|
-| `unknown` | Nessun `INITIAL_SESSION` (né `SIGNED_OUT`) ancora ricevuto. `ready` è falso. Non concede nulla. |
+| `unknown` | Nessun `INITIAL_SESSION` (né `SIGNED_OUT`) ancora ricevuto **e `T_stall` non scaduto (G.9)**. `ready` è falso. Non concede nulla. |
 | `authenticated` | Sessione presente **e** evidenza del server per lo stesso utente. |
 | `unauthenticated` | Sessione assente **e** chiave assente nello storage, letta con successo. |
 | `unverifiable` | Esiste una sessione locale, o non si può escludere che esista, ma manca una conferma del server utilizzabile (rete, errore del server, storage non utilizzabile, contraddizione, avvio incompleto). |
@@ -1942,7 +1942,8 @@ Una sessione presente o un `getUser()` riuscito **non** sostituiscono la condizi
 
 - **8 secondi**: indicatore di avvio lento (`startup='slow'`), **non** una decisione di autenticazione; non cambia lo stato.
 - **`T_stall`** (uscita temporale da `unknown` quando nessun evento arriva): **non è fissata**. **Prima va misurato** il tempo simulato della sequenza di tentativi di refresh (8 richieste, [SIM]) fino a `INITIAL_SESSION(null)` e vanno documentati i limiti dello storage guasto. Finora i test hanno solo fatto avanzare il tempo di 26 s senza misurare la durata effettiva. **Misura aggiuntiva (2026-12-05, G.13):** con la rete assente (connessioni rifiutate subito, GoTrue locale) gli 8 tentativi falliti si completano a ≈26,07 s in tempo reale e solo allora arriva `INITIAL_SESSION(null)`; la porta diagnostica restituisce `present` già a ≈0,6 s. È una misura con fallimenti immediati: con timeout di rete reali la durata può essere maggiore [D]. **`T_stall` resta non fissata** e così la possibilità di uscire da `unknown` prima del primo evento usando la porta (decisioni aperte, G.13). La finestra `unverifiable` successiva (misurata ≈72 s in G.13 E1) non richiede un timeout per la correttezza: valgono G.6 e G.9 (nessuna soglia concede accesso o dichiara `unauthenticated`).
-- Alla scadenza di qualunque soglia lo stato **non** concede accesso e **non** diventa `unauthenticated` da solo; **[P]** lo stato di arrivo sarebbe `unverifiable`.
+- Alla scadenza di qualunque soglia lo stato **non** concede accesso e **non** diventa `unauthenticated` da solo; **[P]** lo stato di arrivo sarebbe `unverifiable` (per `T_stall` vale l'invariante di sicurezza **[AD]** di `T_stall`, riportata nella voce successiva).
+- **[AD] Invariante di sicurezza di `T_stall` (approvata da Angelo il 2026-12-05, solo come regola; non decide valore, avvio né altro):** quando `T_stall` scade e lo stato è ancora `unknown`, (1) l'unica transizione prodotta dalla scadenza è `unknown` → `unverifiable` (la regola non riguarda le uscite da `unknown` causate da eventi Auth, G.6); (2) la scadenza non concede mai `accessGrant`; (3) la sola scadenza di `T_stall` non dichiara `unauthenticated`; (4) gli eventi Auth ricevuti dopo la scadenza sono gestiti secondo le regole di G.6; (5) se allo scadere lo stato non è più `unknown`, il timer non produce alcuna transizione. **Restano aperti** (G.13): valore e momento di avvio di `T_stall`, definizione di «rete disponibile», uso della porta diagnostica (G.14), significato di `auth.ready` e comportamento di router e guardie, UX di `unverifiable`, multi-scheda ed epoca.
 - **[SIM]** Esempio di caso che la giustifica: T6a, nessun evento mai (G.2). **[V]** Non è stato misurato con uno storage reale.
 
 ##### G.10 Cambio password in M3 **[AD]** (requisito; punto di controllo approvato il 2026-10-31)
@@ -2126,7 +2127,7 @@ Errori di `updateUser` seguono §23.12 A e sono restituiti con due esiti distint
 | Costo | motivo del logout perso | avvio non differito | nessun vantaggio rispetto a (a) | sottoscrizione sincrona; gestione della finestra `unverifiable` |
 
 **Decisioni ancora aperte (nessuna presa).**
-- Valore e comportamento di `T_stall` (G.9).
+- Valore e momento di avvio di `T_stall` (G.9). Il comportamento alla scadenza è già fissato dall'invariante di sicurezza **[AD]** di G.9.
 - Se sia possibile uscire da `unknown` prima del primo `INITIAL_SESSION` usando `StorageDiagnosticsPort`. Tensione documentata con G.6 (`unknown` fino al primo `INITIAL_SESSION`) e con il criterio 7 di §20.
 - Definizione operativa di «rete disponibile» prima di `initialize()`. Rischio: `initialize()` chiamato con la rete ancora assente e il cooldown scaduto potrebbe lasciare l'istanza senza sessione (E6, solo [SIM], non verificato con rete reale).
 - Quali eventi incrementano l'epoca (G.6).
