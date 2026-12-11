@@ -16,6 +16,22 @@ export interface SupabaseClientOptions {
   readonly storage: SecureStorage
   readonly platform: PlatformName
   readonly appVersion: string
+  /**
+   * Avvio differito (SPECIFICA §23.12 G.13, variante (e)). Con `true` si passa
+   * `skipAutoInitialize: true` ad auth-js: il client NON chiama da solo `initialize()` alla
+   * creazione, così l'app può sottoscriversi a `onAuthStateChange` e chiamare `initialize()`
+   * quando vuole. Con `false` o assente il comportamento è invariato.
+   *
+   * Non è un blocco di auth-js:
+   *  - i metodi pubblici di auth-js restano utilizzabili anche se `initialize()` non è stato
+   *    eseguito: leggono la sessione dallo storage e, se è scaduta, tentano il refresh, ma senza il
+   *    recupero e gli eventi propri di `initialize()` (per esempio il `SIGNED_IN` iniziale);
+   *  - la sottoscrizione interna di supabase-js può provocare già alla creazione del client la
+   *    lettura della sessione e, con una sessione scaduta, un tentativo di refresh (G.13, Test 1);
+   *  - quindi l'opzione non impedisce tutte le comunicazioni di rete: decide soltanto se
+   *    `initialize()` parte da solo.
+   */
+  readonly deferInitialization?: boolean
 }
 
 /**
@@ -33,6 +49,8 @@ export function createSupabaseClient(options: SupabaseClientOptions): AppSupabas
       autoRefreshToken: true,
       storage: options.storage,
       storageKey: AUTH_STORAGE_KEY,
+      // Passata solo se attiva: con il default l'oggetto `auth` resta identico a prima.
+      ...(options.deferInitialization === true ? { skipAutoInitialize: true } : {}),
     },
     global: {
       headers: {
